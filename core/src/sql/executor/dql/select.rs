@@ -1,5 +1,6 @@
 use crate::{
     benchmark::metrics::QueryMetrics,
+    constants::INVALID_TRANSACTION_ID,
     sql::{
         database::Database,
         executor::{ExecutionResult, helpers},
@@ -87,7 +88,7 @@ pub fn execute_select(
                         .iter()
                         .filter_map(|&idx| row.get_value(idx).cloned())
                         .collect();
-                    Row::new(values)
+                    Row::new(values, INVALID_TRANSACTION_ID) // TODO: pass valid Txn id
                 })
                 .collect();
 

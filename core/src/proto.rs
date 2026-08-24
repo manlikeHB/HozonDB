@@ -69,12 +69,15 @@ mod tests {
 
     #[test]
     fn test_row_conversion() {
-        let row = CatalogRow::new(vec![
-            CatalogValue::Integer(1),
-            CatalogValue::Text("Alice".to_string()),
-            CatalogValue::Boolean(true),
-            CatalogValue::Null,
-        ]);
+        let row = CatalogRow::new(
+            vec![
+                CatalogValue::Integer(1),
+                CatalogValue::Text("Alice".to_string()),
+                CatalogValue::Boolean(true),
+                CatalogValue::Null,
+            ],
+            0,
+        );
         let proto_row: Row = row.into();
         assert_eq!(proto_row.values.len(), 4);
         assert!(matches!(

@@ -1,7 +1,7 @@
 use crate::{
     benchmark::metrics::QueryMetrics,
     catalog::index::IndexEntry,
-    constants::{self, PageId},
+    constants::{self, INVALID_TRANSACTION_ID, PageId},
     index::{key::IndexKey, node::leaf::RowLocation},
     sql::{
         database::Database,
@@ -127,7 +127,7 @@ pub fn insert_row_into_page(
 
     let mut last_page_meta =
         PageManager::read_metadata_from_buffer(&last_page_data, PageType::Slotted);
-    let row_bytes = Row::to_bytes_from_values(values);
+    let row_bytes = Row::new(values.to_vec(), INVALID_TRANSACTION_ID).to_bytes(); // TODO: use valid Txn id
 
     let space_needed = row_bytes.len() + 4;
     let available = last_page_meta.free_space_end()? - last_page_meta.free_space_start()?;

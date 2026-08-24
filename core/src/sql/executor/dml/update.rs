@@ -1,5 +1,6 @@
 use crate::{
     benchmark::metrics::QueryMetrics,
+    constants::INVALID_TRANSACTION_ID,
     index::node::leaf::RowLocation,
     sql::{
         database::Database,
@@ -108,7 +109,7 @@ pub fn execute_update(
         }
 
         updated_count += 1;
-        let updated_row = Row::new(updated_values);
+        let updated_row = Row::new(updated_values, INVALID_TRANSACTION_ID); // TODO: pass valid Txn id
 
         let old_value_and_col_pairs: Vec<(&Value, &Column)> =
             row.values().iter().zip(columns.iter()).collect();

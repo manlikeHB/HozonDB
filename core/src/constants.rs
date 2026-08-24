@@ -36,3 +36,4 @@ pub const NONE_U32: u32 = u32::MAX;
 pub const NONE_U64: u64 = u64::MAX;
 
 pub const SYSTEM_TXN_ID: u64 = 0;
+pub const INVALID_TRANSACTION_ID: u64 = 0;
