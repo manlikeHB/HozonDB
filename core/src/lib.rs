@@ -6,6 +6,7 @@ pub mod proto;
 pub mod sql;
 pub mod storage;
 pub mod transaction;
+pub mod undo;
 pub mod wal;
 
 #[cfg(test)]
