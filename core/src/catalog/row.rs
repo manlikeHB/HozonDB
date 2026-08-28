@@ -1,6 +1,6 @@
 use std::io::{self, Error, ErrorKind};
 
-use crate::constants::INVALID_TRANSACTION_ID;
+use crate::constants::{INVALID_TRANSACTION_ID, NONE_U64};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
@@ -13,8 +13,9 @@ pub enum Value {
 #[derive(Debug)]
 pub struct Row {
     values: Vec<Value>,
-    xmin: u64,         // id of the Txn that created this version
-    xmax: Option<u64>, // id of the Txn that superseded it
+    xmin: u64,             // id of the Txn that created this version
+    xmax: Option<u64>,     // id of the Txn that superseded it
+    undo_ptr: Option<u64>, // offset of the prev version in the undo log
 }
 
 impl Row {
@@ -23,6 +24,7 @@ impl Row {
             values,
             xmin,
             xmax: None,
+            undo_ptr: None,
         }
     }
 
@@ -43,8 +45,16 @@ impl Row {
         self.xmax
     }
 
+    pub fn undo_ptr(&self) -> Option<u64> {
+        self.undo_ptr
+    }
+
     pub fn set_xmax(&mut self, xmax: u64) {
         self.xmax = Some(xmax);
+    }
+
+    pub fn set_undo_ptr(&mut self, ptr: u64) {
+        self.undo_ptr = Some(ptr);
     }
 
     fn xmin_to_bytes(&self) -> [u8; 8] {
@@ -56,6 +66,14 @@ impl Row {
             v.to_le_bytes()
         } else {
             INVALID_TRANSACTION_ID.to_le_bytes()
+        }
+    }
+
+    fn undo_ptr_to_bytes(&self) -> [u8; 8] {
+        if let Some(ptr) = self.undo_ptr {
+            ptr.to_le_bytes()
+        } else {
+            NONE_U64.to_le_bytes()
         }
     }
 
@@ -92,6 +110,7 @@ impl Row {
         row_bytes.extend_from_slice(&Self::to_bytes_from_values(&self.values));
         row_bytes.extend_from_slice(&Self::xmin_to_bytes(&self));
         row_bytes.extend_from_slice(&Self::xmax_to_bytes(&self));
+        row_bytes.extend_from_slice(&Self::undo_ptr_to_bytes(&self));
         row_bytes
     }
 
@@ -99,9 +118,9 @@ impl Row {
         let mut values = Vec::new();
         let mut offset = 0;
 
-        // check that bytes is at least up to 16
-        // an empty row with no values still needs 16 bytes for xmin and xmax
-        if bytes.len() < 16 {
+        // check that bytes is at least up to 24
+        // an empty row with no values still needs 24 bytes for xmin, xmax and undo_ptr
+        if bytes.len() < 24 {
             return Err(Error::new(
                 ErrorKind::InvalidData,
                 "Not enough bytes for a row",
@@ -109,7 +128,7 @@ impl Row {
         }
 
         // Read all Values
-        while offset < bytes.len() - 16 {
+        while offset < bytes.len() - 24 {
             let value_type = bytes[offset];
             offset += 1;
 
@@ -227,6 +246,26 @@ impl Row {
         ]);
         offset += 8;
 
+        // extract undo pointer
+        if bytes.len() < offset + 8 {
+            return Err(Error::new(
+                ErrorKind::InvalidData,
+                "Not enough bytes for undo_ptr",
+            ));
+        }
+
+        let undo_ptr = u64::from_le_bytes([
+            bytes[offset],
+            bytes[offset + 1],
+            bytes[offset + 2],
+            bytes[offset + 3],
+            bytes[offset + 4],
+            bytes[offset + 5],
+            bytes[offset + 6],
+            bytes[offset + 7],
+        ]);
+        offset += 8;
+
         Ok((
             Row {
                 values,
@@ -235,6 +274,11 @@ impl Row {
                     None
                 } else {
                     Some(xmax)
+                },
+                undo_ptr: if undo_ptr == NONE_U64 {
+                    None
+                } else {
+                    Some(undo_ptr)
                 },
             },
             offset,
@@ -251,6 +295,7 @@ mod tests {
         let mut values = Vec::new();
         let xmin = 75;
         let xmax = 89;
+        let undo_ptr = 9875;
 
         values.push(Value::Integer(42));
         values.push(Value::Text("Hello".to_string()));
@@ -273,14 +318,17 @@ mod tests {
         }
         assert_eq!(deserialized_row.xmin(), xmin);
         assert_eq!(deserialized_row.xmax(), None);
+        assert_eq!(deserialized_row.undo_ptr(), None);
 
         deserialized_row.set_xmax(xmax);
+        deserialized_row.set_undo_ptr(undo_ptr);
 
         let bytes = deserialized_row.to_bytes();
         let (row, _) = Row::from_bytes(&bytes).unwrap();
 
         assert_eq!(row.xmin(), xmin);
         assert_eq!(row.xmax(), Some(xmax));
+        assert_eq!(row.undo_ptr(), Some(undo_ptr));
     }
 
     #[test]
@@ -303,5 +351,6 @@ mod tests {
         assert_eq!(deserialized_row.values, vec![]);
         assert_eq!(deserialized_row.xmin, xmin);
         assert_eq!(deserialized_row.xmax, None);
+        assert_eq!(deserialized_row.undo_ptr, None);
     }
 }
