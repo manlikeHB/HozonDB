@@ -1,7 +1,7 @@
 use crate::{
     benchmark::metrics::QueryMetrics,
     catalog::index::IndexEntry,
-    constants::{self, INVALID_TRANSACTION_ID, PageId},
+    constants::{self, PageId},
     index::{key::IndexKey, node::leaf::RowLocation},
     sql::{
         database::Database,
@@ -111,7 +111,7 @@ pub fn insert_row_into_page(
     db: &mut Database,
     table_name: &str,
     last_page: PageId,
-    values: &[Value],
+    row: &Row,
     metrics: &mut Option<QueryMetrics>,
 ) -> io::Result<(PageId, u16)> {
     // Track page read
@@ -127,7 +127,7 @@ pub fn insert_row_into_page(
 
     let mut last_page_meta =
         PageManager::read_metadata_from_buffer(&last_page_data, PageType::Slotted);
-    let row_bytes = Row::new(values.to_vec(), INVALID_TRANSACTION_ID).to_bytes(); // TODO: use valid Txn id
+    let row_bytes = row.to_bytes();
 
     let space_needed = row_bytes.len() + 4;
     let available = last_page_meta.free_space_end()? - last_page_meta.free_space_start()?;
@@ -245,7 +245,7 @@ pub fn insert_row_into_page(
 pub fn index_new_row(
     db: &mut Database,
     index_entries: &[IndexEntry],
-    value_and_col_pairs: &[(&Value, &Column)],
+    value_and_col_pairs: &[(Value, Column)],
     row_location: RowLocation,
 ) -> io::Result<()> {
     for entry in index_entries {

@@ -64,6 +64,9 @@ pub fn execute_delete(
             &row.to_bytes(), // old_data = the row being deleted
         )?;
 
+        // TODO: add row to undo log
+        // collect old
+
         // mark slot dead
         let page_data = db.get_page_mut(loc.page_id())?;
         PageManager::mark_slot_dead(page_data, loc.slot());

@@ -109,12 +109,16 @@ pub fn execute_update(
         }
 
         updated_count += 1;
-        let updated_row = Row::new(updated_values, INVALID_TRANSACTION_ID); // TODO: pass valid Txn id
+        let mut updated_row = Row::new(updated_values, INVALID_TRANSACTION_ID); // TODO: pass valid Txn id
 
         let old_value_and_col_pairs: Vec<(&Value, &Column)> =
             row.values().iter().zip(columns.iter()).collect();
-        let new_value_and_col_pairs: Vec<(&Value, &Column)> =
-            updated_row.values().iter().zip(columns.iter()).collect();
+        let new_value_and_col_pairs: Vec<(Value, Column)> = updated_row
+            .values()
+            .to_vec()
+            .into_iter()
+            .zip(columns.to_vec().into_iter())
+            .collect();
 
         let old_bytes = row.to_bytes();
         let new_bytes = updated_row.to_bytes();
@@ -129,6 +133,14 @@ pub fn execute_update(
                 &new_bytes,
                 &old_bytes,
             )?;
+
+            // add current row version to undo log
+            let undo_ptr = db.append_to_undo_log(&old_bytes, row.undo_ptr())?;
+
+            // set undo ptr for updated row
+            updated_row.set_undo_ptr(undo_ptr);
+            // re-serialize new row with the undo pointer
+            let new_bytes = updated_row.to_bytes();
 
             let page_data = db.get_page_mut(loc.page_id())?;
             let (row_offset, _) = PageManager::read_slot(page_data, loc.slot());
@@ -156,16 +168,16 @@ pub fn execute_update(
             // index row
             helpers::index_new_row(db, &index_entries, &new_value_and_col_pairs, loc)?;
         } else {
-            // insert updated row as new row
-            let (row_page_id, slot) = helpers::insert_row_into_page(
-                db,
-                &table_name,
-                last_page,
-                &updated_row.values(),
-                metrics,
-            )?;
+            // add current row version to undo log
+            let undo_ptr = db.append_to_undo_log(&old_bytes, row.undo_ptr())?;
 
-            // TODO: should indexing newly inserted updated row come before deleting old row?
+            // set undo ptr for the new insert
+            updated_row.set_undo_ptr(undo_ptr);
+
+            // insert updated row as new row
+            let (row_page_id, slot) =
+                helpers::insert_row_into_page(db, &table_name, last_page, &updated_row, metrics)?;
+
             // index new row
             let row_location = RowLocation::new(row_page_id, slot);
             helpers::index_new_row(db, &index_entries, &new_value_and_col_pairs, row_location)?;
@@ -234,6 +246,7 @@ mod tests {
         sql::parser::{BinaryOperator, SelectColumns, Statement},
         test_helpers::*,
     };
+    use crate::{index::key::IndexKey, undo::record::UndoRecord};
 
     #[test]
     fn test_update_single_column() {
@@ -1386,5 +1399,89 @@ mod tests {
         }
 
         cleanup("test_update_text_key_too_long");
+    }
+
+    #[test]
+    fn test_update_relocation_writes_correct_undo_record() {
+        cleanup("test_update_undo_relocation");
+        let mut executor = create_test_executor("test_update_undo_relocation");
+
+        executor
+            .execute(
+                Statement::CreateTable {
+                    name: "users".to_string(),
+                    columns: vec![
+                        Column::new("id", DataType::Integer, true),
+                        Column::new("data", DataType::Text, false),
+                    ],
+                },
+                &mut None,
+            )
+            .unwrap();
+
+        executor
+            .execute(
+                Statement::Insert {
+                    table_name: "users".to_string(),
+                    values: vec![Value::Integer(1), Value::Text("short".to_string())],
+                },
+                &mut None,
+            )
+            .unwrap();
+
+        // matches exactly what insert produced, and what execute_update will archive
+        let expected_old_bytes = Row::new(
+            vec![Value::Integer(1), Value::Text("short".to_string())],
+            INVALID_TRANSACTION_ID,
+        )
+        .to_bytes();
+
+        // update to a much larger value — forces relocation to a new slot
+        executor
+            .execute(
+                Statement::Update {
+                    table_name: "users".to_string(),
+                    assignments: vec![("data".to_string(), Value::Text("x".repeat(200)))],
+                    where_clause: Some(Expr::BinaryOp {
+                        left: Box::new(Expr::Column("id".to_string())),
+                        op: BinaryOperator::Equals,
+                        right: Box::new(Expr::Literal(Value::Integer(1))),
+                    }),
+                },
+                &mut None,
+            )
+            .unwrap();
+
+        // find the row's new location via the primary key index
+        let index_entry = executor
+            .database
+            .get_primary_index("users")
+            .expect("primary index should exist")
+            .clone();
+
+        let key = IndexKey::try_from(Value::Integer(1)).unwrap();
+        let location = executor
+            .database
+            .search_index(index_entry.index_name(), &key)
+            .unwrap()
+            .expect("row should still be findable by primary key after relocation");
+
+        let page_data = executor
+            .database
+            .read_page(location.page_id())
+            .unwrap()
+            .clone();
+        let current_row = helpers::read_row(&page_data, location).unwrap();
+
+        let undo_ptr = current_row
+            .undo_ptr()
+            .expect("relocated row should carry an undo pointer to its previous version");
+
+        let undo_record = executor.database.read_undo_log_at(undo_ptr).unwrap();
+        let expected_record = UndoRecord::new(expected_old_bytes, None);
+
+        assert_eq!(undo_record, expected_record);
+
+        cleanup("test_update_undo_relocation");
     }
 }

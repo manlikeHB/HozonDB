@@ -1,5 +1,7 @@
 use crate::{
     benchmark::metrics::QueryMetrics,
+    catalog::row::Row,
+    constants::INVALID_TRANSACTION_ID,
     index::{key::IndexKey, node::leaf::RowLocation},
     sql::{
         database::Database,
@@ -27,7 +29,11 @@ pub fn execute_insert(
         ));
     }
 
-    let value_and_col_pairs: Vec<(&Value, &Column)> = values.iter().zip(columns.iter()).collect();
+    let value_and_col_pairs: Vec<(Value, Column)> = values
+        .to_vec()
+        .into_iter()
+        .zip(columns.into_iter())
+        .collect();
 
     // get table indexes
     let index_entries = db
@@ -91,8 +97,9 @@ pub fn execute_insert(
     })?;
 
     // insert row
+    let row = Row::new(values, INVALID_TRANSACTION_ID); // TODO: add valid TXN id
     let (row_page_id, slot) =
-        helpers::insert_row_into_page(db, &table_name, last_page, &values, metrics)?;
+        helpers::insert_row_into_page(db, &table_name, last_page, &row, metrics)?;
 
     // Index new row if table was indexed
     let row_location = RowLocation::new(row_page_id, slot);

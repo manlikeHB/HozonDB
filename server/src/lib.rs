@@ -162,6 +162,7 @@ mod tests {
         let _ = fs::remove_file(format!("{}.hdb", name));
         let _ = fs::remove_file(format!("{}.hdb.lock", name));
         let _ = fs::remove_file(format!("{}.wal", name));
+        let _ = fs::remove_file(format!("{}.undo", name));
     }
 
     fn create_test_service(name: &str) -> HozonDbServer {
