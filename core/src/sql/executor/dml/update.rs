@@ -240,7 +240,7 @@ mod tests {
     use super::*;
     use crate::{
         catalog::schema::DataType,
-        constants::{self, INVALID_TRANSACTION_ID},
+        constants,
         sql::parser::{BinaryOperator, SelectColumns, Statement},
         test_helpers::*,
     };
@@ -1404,6 +1404,8 @@ mod tests {
         cleanup("test_update_undo_relocation");
         let mut executor = create_test_executor("test_update_undo_relocation");
 
+        let xmin: u64 = 2;
+
         executor
             .execute(
                 Statement::CreateTable {
@@ -1430,7 +1432,7 @@ mod tests {
         // matches exactly what insert produced, and what execute_update will archive
         let expected_old_bytes = Row::new(
             vec![Value::Integer(1), Value::Text("short".to_string())],
-            INVALID_TRANSACTION_ID,
+            xmin,
         )
         .to_bytes();
 

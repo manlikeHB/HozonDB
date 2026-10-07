@@ -31,12 +31,18 @@ fn read_rows_from_page(
     for idx in 0..slot_count {
         let (row_offset, row_length) = PageManager::read_slot(page_data, idx);
 
+        // TODO: this will no longer be needed when there's only one way for a row to be deleted
         if row_length == 0 {
-            continue; // skip deleted row
+            continue; // physically dead slot
         }
 
         let (row, _) =
             Row::from_bytes(&page_data[row_offset as usize..(row_offset + row_length) as usize])?;
+
+        // skip deleted row (MVCC)
+        if row.xmax().is_some() {
+            continue;
+        }
 
         rows_and_slots.push((row, idx));
     }
