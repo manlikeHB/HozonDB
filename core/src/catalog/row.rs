@@ -10,7 +10,7 @@ pub enum Value {
     Null,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Row {
     values: Vec<Value>,
     xmin: u64,             // id of the Txn that created this version

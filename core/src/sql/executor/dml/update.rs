@@ -1,6 +1,5 @@
 use crate::{
     benchmark::metrics::QueryMetrics,
-    constants::INVALID_TRANSACTION_ID,
     index::node::leaf::RowLocation,
     sql::{
         database::Database,
@@ -109,8 +108,7 @@ pub fn execute_update(
         }
 
         updated_count += 1;
-        let mut updated_row = Row::new(updated_values, INVALID_TRANSACTION_ID); // TODO: pass valid Txn id
-
+        let mut updated_row = Row::new(updated_values, db.cur_txn_id()?);
         let old_value_and_col_pairs: Vec<(&Value, &Column)> =
             row.values().iter().zip(columns.iter()).collect();
         let new_value_and_col_pairs: Vec<(Value, Column)> = updated_row
@@ -125,6 +123,14 @@ pub fn execute_update(
 
         // if updated row fit previous space, write into old location else re-insert
         if new_bytes.len() <= old_bytes.len() {
+            // add current row version to undo log
+            let undo_ptr = db.append_to_undo_log(&old_bytes, row.undo_ptr())?;
+
+            // set undo ptr for updated row
+            updated_row.set_undo_ptr(undo_ptr);
+            // re-serialize new row with the undo pointer
+            let new_bytes = updated_row.to_bytes();
+
             let lsn = db.wal_append_slotted(
                 WalRecordType::Update,
                 &table_name,
@@ -133,14 +139,6 @@ pub fn execute_update(
                 &new_bytes,
                 &old_bytes,
             )?;
-
-            // add current row version to undo log
-            let undo_ptr = db.append_to_undo_log(&old_bytes, row.undo_ptr())?;
-
-            // set undo ptr for updated row
-            updated_row.set_undo_ptr(undo_ptr);
-            // re-serialize new row with the undo pointer
-            let new_bytes = updated_row.to_bytes();
 
             let page_data = db.get_page_mut(loc.page_id())?;
             let (row_offset, _) = PageManager::read_slot(page_data, loc.slot());
@@ -242,7 +240,7 @@ mod tests {
     use super::*;
     use crate::{
         catalog::schema::DataType,
-        constants,
+        constants::{self, INVALID_TRANSACTION_ID},
         sql::parser::{BinaryOperator, SelectColumns, Statement},
         test_helpers::*,
     };
