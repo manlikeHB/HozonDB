@@ -51,27 +51,45 @@ pub fn execute_delete(
 
     // filter rows based on the where clause
     let mut deleted_rows = Vec::new();
-    // let (wal_writer, buffer_pool) = db.get_wal_and_buffer_pool();
 
     for (row, loc) in rows_and_loc {
-        // log delete record
+        /*
+        This Delete operation is being log as a WAL Update because the row is not really
+        deleted permanently but instead the xmax is set to the current Txn making seem deleted to coming Txns.
+
+        there's no need to mark slot Dead here since it still exist but just shielded from
+        later Txns
+         */
+
+        let mut new_data = row.clone();
+        new_data.set_xmax(db.cur_txn_id()?);
+
+        // add row to undo log
+        let undo_log = db.append_to_undo_log(&row.to_bytes(), row.undo_ptr())?;
+
+        // link current version to prev version
+        new_data.set_undo_ptr(undo_log);
+
+        // log Update record
         let lsn = db.wal_append_slotted(
-            WalRecordType::Delete,
+            WalRecordType::Update,
             &table_name,
             loc.page_id(),
             loc.slot(),
-            &[],
-            &row.to_bytes(), // old_data = the row being deleted
+            &new_data.to_bytes(),
+            &row.to_bytes(),
         )?;
 
-        // mark slot dead
-        let page_data = db.get_page_mut(loc.page_id())?;
-        PageManager::mark_slot_dead(page_data, loc.slot());
-
         // update page meta lsn
+        let page_data = db.get_page_mut(loc.page_id())?;
         let mut page_meta = PageManager::read_metadata_from_buffer(page_data, PageType::Slotted);
         page_meta.set_lsn(lsn);
         PageManager::update_metadata_in_buffer(page_data, &page_meta);
+
+        // update row
+        let (row_offset, row_length) = PageManager::read_slot(page_data, loc.slot());
+        page_data[row_offset as usize..(row_offset + row_length) as usize]
+            .copy_from_slice(&new_data.to_bytes());
 
         // mark page dirty
         db.mark_dirty(loc.page_id(), lsn)?;

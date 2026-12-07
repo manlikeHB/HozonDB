@@ -31,12 +31,18 @@ fn read_rows_from_page(
     for idx in 0..slot_count {
         let (row_offset, row_length) = PageManager::read_slot(page_data, idx);
 
+        // TODO: this will no longer be needed when there's only one way for a row to be deleted
         if row_length == 0 {
-            continue; // skip deleted row
+            continue; // physically dead slot
         }
 
         let (row, _) =
             Row::from_bytes(&page_data[row_offset as usize..(row_offset + row_length) as usize])?;
+
+        // skip deleted row (MVCC)
+        if row.xmax().is_some() {
+            continue;
+        }
 
         rows_and_slots.push((row, idx));
     }
@@ -111,7 +117,7 @@ pub fn insert_row_into_page(
     db: &mut Database,
     table_name: &str,
     last_page: PageId,
-    values: &[Value],
+    row: &Row,
     metrics: &mut Option<QueryMetrics>,
 ) -> io::Result<(PageId, u16)> {
     // Track page read
@@ -127,7 +133,7 @@ pub fn insert_row_into_page(
 
     let mut last_page_meta =
         PageManager::read_metadata_from_buffer(&last_page_data, PageType::Slotted);
-    let row_bytes = Row::to_bytes_from_values(values);
+    let row_bytes = row.to_bytes();
 
     let space_needed = row_bytes.len() + 4;
     let available = last_page_meta.free_space_end()? - last_page_meta.free_space_start()?;
@@ -245,7 +251,7 @@ pub fn insert_row_into_page(
 pub fn index_new_row(
     db: &mut Database,
     index_entries: &[IndexEntry],
-    value_and_col_pairs: &[(&Value, &Column)],
+    value_and_col_pairs: &[(Value, Column)],
     row_location: RowLocation,
 ) -> io::Result<()> {
     for entry in index_entries {

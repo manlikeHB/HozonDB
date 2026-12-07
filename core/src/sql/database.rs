@@ -18,6 +18,7 @@ use crate::{
         page::{PAGE_SIZE, PageManager, PageMetadata, PageType},
     },
     transaction::Txn,
+    undo::{record::UndoRecord, undo_log::UndoLog},
     wal::{reader::WalReader, record_type::WalRecordType, writer::WalWriter},
 };
 
@@ -28,6 +29,7 @@ pub struct Database {
     buffer_pool: BufferPool,
     wal_writer: WalWriter,
     wal_reader: WalReader,
+    undo_log: UndoLog,
     // represents the current transaction
     // HozonDB is single threaded so there could only be an instance of a Txn at a time
     txn: Option<Txn>,
@@ -87,6 +89,8 @@ impl Database {
             indexes.insert(entry.index_name().to_owned(), btree);
         }
 
+        let undo_log = UndoLog::new(db_name)?;
+
         Ok(Database {
             table_catalog,
             index_catalog,
@@ -94,6 +98,7 @@ impl Database {
             buffer_pool,
             wal_writer,
             wal_reader,
+            undo_log,
             txn: None,
             next_txn_id: txn_id + 1,
         })
@@ -681,6 +686,20 @@ impl Database {
     pub fn txn_wal_offsets(&self) -> io::Result<Vec<Lsn>> {
         let lsn_wal_offset = self.txn_lsns_and_wal_offset()?;
         Ok(lsn_wal_offset.iter().map(|(_, wo)| *wo).collect())
+    }
+
+    // UNDO LOG
+    pub fn append_to_undo_log(
+        &mut self,
+        row_bytes: &[u8],
+        back_pointer: Option<u64>,
+    ) -> io::Result<u64> {
+        let record = UndoRecord::new(row_bytes.to_vec(), back_pointer);
+        self.undo_log.append(&record)
+    }
+
+    pub fn read_undo_log_at(&mut self, offset: u64) -> io::Result<UndoRecord> {
+        self.undo_log.read_at(offset)
     }
 }
 
